@@ -1,0 +1,81 @@
+name: Testar e publicar
+
+on:
+  workflow_dispatch:
+  # Quando tudo funcionar, apague o "#" das duas linhas abaixo para publicar a cada envio:
+  # push:
+  #   branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+
+      - name: Gerar icones
+        run: node tools/icons.mjs
+
+      - name: Montar o site
+        run: |
+          mkdir -p _site
+          cp lombada.html _site/index.html
+          cp manifest.webmanifest sw.js _site/
+          cp -r icons _site/
+
+      - name: Embutir a nuvem
+        env:
+          SB_URL: ${{ secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          node -e '
+          const fs=require("fs");
+          const u=process.env.SB_URL||"", k=process.env.SB_KEY||"";
+          if(!u||!k){console.log("Sem secrets: site abre em modo local.");process.exit(0);}
+          fs.writeFileSync("_site/config.js","window.__LOMBADA_CFG__="+JSON.stringify({url:u,key:k,domain:"lombada.app"})+";");
+          let h=fs.readFileSync("_site/index.html","utf8");
+          h=h.replace("</head>",`<script src="config.js"></script>\n</head>`);
+          fs.writeFileSync("_site/index.html",h);
+          console.log("Nuvem embutida.");
+          '
+
+      - name: Checar sintaxe do app
+        run: |
+          node -e '
+          const fs=require("fs");
+          const h=fs.readFileSync("_site/index.html","utf8");
+          const m=h.match(/^<script>\r?\n([\s\S]*?)\r?\n<\/script>/m);
+          if(!m)throw new Error("Nao achei o bloco de script do app");
+          fs.writeFileSync("/tmp/app.js",m[1]);
+          '
+          node --check /tmp/app.js
+
+      - name: Instalar navegador de teste
+        run: |
+          npm i -D playwright
+          npx playwright install --with-deps chromium
+
+      - name: Abrir o app e clicar
+        run: |
+          python3 -m http.server 5173 --directory _site &
+          curl --retry 15 --retry-connrefused --retry-delay 1 -s http://localhost:5173 > /dev/null
+          BASE=http://localhost:5173 node testes/smoke.mjs
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: "_site" }
+      - id: deploy
+        uses: actions/deploy-pages@v4
