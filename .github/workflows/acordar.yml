@@ -1,0 +1,22 @@
+name: Manter o banco acordado
+
+on:
+  schedule:
+    - cron: "0 6 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  bater:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consulta leve
+        env:
+          SB_URL: ${{ secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SB_URL" ]; then echo "Secrets ainda nao configurados."; exit 0; fi
+          code=$(curl -s -o /dev/null -w "%{http_code}" \
+            "$SB_URL/rest/v1/lombada_state?select=rev&limit=1" \
+            -H "apikey: $SB_KEY" -H "Authorization: Bearer $SB_KEY")
+          echo "HTTP $code"
+          test "$code" = "200"
