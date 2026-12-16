@@ -2,5 +2,14 @@
   "name": "lombada",
   "private": true,
   "type": "module",
-  "version": "1.0.0"
+  "version": "1.1.0",
+  "description": "Estúdio de leitura pessoal: estante, catálogo, cronômetro, anotações, conta e sincronização.",
+  "scripts": {
+    "icons": "node tools/icons.mjs",
+    "verificar": "node tools/verificar.mjs",
+    "smoke": "node testes/smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.56.0"
+  }
 }
