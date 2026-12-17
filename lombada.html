@@ -184,6 +184,7 @@ main{position:relative;z-index:2;max-width:1500px;margin:0 auto;padding:calc(var
 .tools{display:flex;flex-direction:column;gap:10px;margin-bottom:16px}
 .inp{width:100%;padding:9px 12px;border-radius:11px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg) 55%,var(--s1));font-size:14px;transition:.16s}
 .inp:focus{outline:none;border-color:color-mix(in srgb,var(--mint) 60%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--mint) 16%,transparent)}
+.inp[readonly]{opacity:.75;cursor:default}
 textarea.inp{min-height:96px;resize:vertical;line-height:1.6}
 select.inp{appearance:none;padding-right:28px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238E9C92' stroke-width='3'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
 .field{display:flex;flex-direction:column;gap:5px}
@@ -449,7 +450,7 @@ kbd{font:10.5px var(--mono);padding:2px 6px;border-radius:5px;border:1px solid v
     <div class="au-feats">
       <div class="au-feat"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M4 12h16M4 17h10"/></svg><div><b>Salva a cada alteração.</b> Sem botão de sincronizar, sem espera: mudou, subiu.</div></div>
       <div class="au-feat"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M20 18v3H6.5"/></svg><div><b>Todas as edições.</b> A mesma obra em editoras e anos diferentes aparece lado a lado.</div></div>
-      <div class="au-feat"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg><div><b>Vira app de verdade.</b> Ícone na tela inicial, tela cheia, abre sem internet.</div></div>
+      <div class="au-feat"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4.3-4.3"/></svg><div><b>Busca pronta.</b> Quem entra só pesquisa — nenhuma chave para configurar.</div></div>
     </div>
   </div>
   <div class="au-r">
@@ -637,8 +638,23 @@ var LOCAL=[["Memórias Póstumas de Brás Cubas","Machado de Assis",1881,224,"Li
 ["O Nome da Rosa","Umberto Eco",1980,560,"Literatura estrangeira"],["Ficções","Jorge Luis Borges",1944,208,"Literatura estrangeira"],
 ["O Senhor dos Anéis","J. R. R. Tolkien",1954,1200,"Fantasia"],["Duna","Frank Herbert",1965,688,"Fantasia"],
 ["A Mão Esquerda da Escuridão","Ursula K. Le Guin",1969,304,"Fantasia"],["Os Sofrimentos do Jovem Werther","Goethe",1774,176,"Literatura estrangeira"]];
-var CFG=Object.assign({url:"",key:"",domain:"lombada.app",gbKey:""},window.__LOMBADA_CFG__||{});
-try{var c0=JSON.parse(localStorage.getItem("lombada.cfg")||"null");if(c0)CFG=Object.assign(CFG,c0);}catch(e){}
+
+/* Configuração em duas camadas.
+   BAKED = o que o dono do app embutiu no build (config.js). Manda sempre.
+   USER  = o que alguém digitou neste navegador. Só preenche o que o build não trouxe.
+   Assim uma configuração local antiga, ou um campo salvo vazio, nunca apaga a chave do app. */
+var BAKED=Object.assign({},window.__LOMBADA_CFG__||{});
+var USER={};
+try{var c0=JSON.parse(localStorage.getItem("lombada.cfg")||"null");if(c0&&typeof c0==="object")USER=c0;}catch(e){}
+var CFG={url:"",key:"",domain:"lombada.app",gbKey:""};
+function recomporCfg(){
+  CFG=Object.assign({url:"",key:"",domain:"lombada.app",gbKey:""},USER);
+  ["url","key","domain","gbKey"].forEach(function(k){if(BAKED[k])CFG[k]=BAKED[k];});
+}
+function doApp(k){return !!BAKED[k];}
+function gravarUser(){try{localStorage.setItem("lombada.cfg",JSON.stringify(USER));}catch(e){}}
+recomporCfg();
+
 var DEVICE=(function(){try{var d=localStorage.getItem("lombada.device");if(!d){d=uid("d");localStorage.setItem("lombada.device",d);}return d;}catch(e){return uid("d");}})();
 var S=null,SB=null,CH=null,SESSION=null,
 UI={v:"painel",sel:[],nsel:[],drawer:null,dtab:"geral",nq:"",nbook:"",ntag:"",nfav:false,nsort:"new",
@@ -799,12 +815,12 @@ function gbURL(q,isbn){
 }
 function gbMotivo(r){
   var z=r.razao||"";
-  if(z==="accessNotConfigured")return "A API Books não está ativada nesse projeto do Google Cloud. Ative em APIs e serviços → Biblioteca → Books API.";
-  if(z==="keyInvalid"||z==="badRequest")return "A chave parece inválida. Confira se copiou a chave inteira.";
-  if(z==="ipRefererBlocked"||z==="forbidden")return "A chave está restrita a outros sites. Em Restringir chave → Sites, inclua o endereço deste app.";
-  if(z==="dailyLimitExceeded"||z==="quotaExceeded"||z==="rateLimitExceeded"||r.status===429)return "Cota do Google esgotada por agora. Renova no dia seguinte (ou em minutos, se for limite por minuto).";
+  if(z==="accessNotConfigured")return "A API Books não está ativada no projeto do Google. Quem administra o app resolve em APIs e serviços → Biblioteca → Books API.";
+  if(z==="keyInvalid"||z==="badRequest")return "A chave do Google parece inválida. Quem administra o app precisa revisar.";
+  if(z==="ipRefererBlocked"||z==="forbidden")return "A chave do Google está restrita a outro endereço. Quem administra o app precisa incluir este site na restrição.";
+  if(z==="dailyLimitExceeded"||z==="quotaExceeded"||z==="rateLimitExceeded"||r.status===429)return "A cota do Google acabou por agora e renova sozinha. A Open Library continua cobrindo a busca.";
   if(z==="rede")return "Não houve resposta do Google (rede ou bloqueio). A Open Library segue funcionando.";
-  if(!CFG.gbKey)return "Sem chave de API o Google recusa a maioria das consultas. Adicione uma chave em Conta → Nuvem e acervos.";
+  if(!CFG.gbKey)return "O Google Books está sem chave neste app, então só a Open Library responde. Quem administra configura isso uma vez; você não precisa fazer nada.";
   return r.mensagem||("HTTP "+r.status);
 }
 function scoreDoc(d,t,a){var T=norm(t),A=norm(a),dt=norm(d.title||""),da=norm((d.author_name||[]).join(" ")),s=0;
@@ -932,7 +948,7 @@ function modal(o){var m=$("#modal");
     '</div><button class="ib" data-a="closeModal">'+ic("x")+'</button></div><div class="mb">'+o.body+"</div>"+(o.foot?'<div class="mf">'+o.foot+"</div>":"")+"</div>";
   m.classList.add("on");$("#scrim").classList.add("on");document.body.classList.add("lock");
   if(o.after)o.after();
-  var f=m.querySelector("input,textarea,select");if(f&&o.focus!==false)setTimeout(function(){try{f.focus();}catch(e){}},30);}
+  var f=m.querySelector("input:not([readonly]),textarea,select");if(f&&o.focus!==false)setTimeout(function(){try{f.focus();}catch(e){}},30);}
 function closeModal(){$("#modal").classList.remove("on");$("#modal").innerHTML="";unlock();}
 function unlock(){if(!$("#drawer").classList.contains("on")&&!$("#modal").classList.contains("on")){$("#scrim").classList.remove("on");document.body.classList.remove("lock");}}
 function openBook(id){if(!book(id))return;UI.drawer=id;UI.dtab="geral";drawer();
@@ -969,7 +985,7 @@ function auPaint(){
   $("#auMode").textContent=ready?"nuvem ativa":"modo local";
   $("#auKeep").classList.toggle("on",UI.auKeep);
   $("#auCloud").innerHTML=ready
-    ?ic("cloud")+'<div style="flex:1"><b>Nuvem conectada.</b> Salva a cada alteração.</div><button class="btn sm g" data-a="setup">Editar</button>'
+    ?ic("cloud")+'<div style="flex:1"><b>Nuvem conectada.</b> Salva a cada alteração.</div>'+(doApp("url")?"":'<button class="btn sm g" data-a="setup">Editar</button>')
     :ic("info")+'<div style="flex:1">Sem nuvem: a conta vale só neste aparelho.</div><button class="btn sm p" data-a="setup">Ativar nuvem</button>';
   var ps=profiles();
   $("#auProfiles").innerHTML=ps.length?'<span class="lab">Contas neste aparelho</span><div class="row" style="margin-top:8px">'+
@@ -1012,7 +1028,7 @@ async function doAuth(){
       if(up){
         res=await sb.auth.signUp({email:email,password:p,options:{data:{username:u}}});
         if(res.error)throw res.error;
-        if(!res.data.session){auErr("Conta criada, mas o projeto exige confirmação de e-mail. Desligue “Confirm email” no Supabase (Authentication → Providers → Email) e entre novamente.");btn.disabled=false;btn.textContent=old;return;}
+        if(!res.data.session){auErr("Conta criada, mas o projeto exige confirmação de e-mail. Quem administra o app precisa desligar “Confirm email” no Supabase.");btn.disabled=false;btn.textContent=old;return;}
       }else{
         res=await sb.auth.signInWithPassword({email:email,password:p});
         if(res.error)throw res.error;
@@ -1408,8 +1424,8 @@ function fontesHTML(){
   if(!f.length)return "";
   return '<div class="fontes">'+f.map(function(x){
     return '<div class="fonte '+(x.ok?"ok":"no")+'">'+ic(x.ok?"check":"warn")+"<div style='flex:1'><b>"+esc(x.nome)+"</b> · "+
-      (x.ok?(x.n+" edição(ões)"):"falhou")+"<div class='det'>"+esc(x.det||"")+"</div></div>"+
-      (x.acao?'<button class="btn sm" data-a="'+x.acao+'">'+esc(x.acaoTxt||"Resolver")+"</button>":"")+"</div>";
+      (x.ok?(x.n+" edição(ões)"):"indisponível")+"<div class='det'>"+esc(x.det||"")+"</div></div>"+
+      (x.acao?'<button class="btn sm g" data-a="'+x.acao+'">'+esc(x.acaoTxt||"Detalhes")+"</button>":"")+"</div>";
   }).join("")+"</div>";
 }
 function catCard(r,i,owned){
@@ -1444,7 +1460,7 @@ function viewCatalogo(){
   if(c.load){var sk="";for(var i=0;i<6;i++)sk+='<div class="sk"></div>';body='<div class="cat">'+sk+"</div>";}
   else if(!c.res.length&&c.q)body='<div class="empty">'+ic("search")+"<h2>Nada encontrado</h2><p>Nenhum acervo retornou “"+esc(c.q)+"”. Tente o autor, um pedaço do título, ou o ISBN de 13 dígitos.</p>"+
     '<button class="btn p" data-a="newBook">Cadastrar manualmente</button></div>';
-  else if(!c.res.length)body='<div class="empty">'+ic("search")+"<h2>Busque um título ou ISBN</h2><p>Open Library e Google Books são consultados juntos. Cada edição aparece separada — só some quando ano <b>e</b> editora coincidem.</p></div>";
+  else if(!c.res.length)body='<div class="empty">'+ic("search")+"<h2>Busque um título ou ISBN</h2><p>A busca já está pronta: Open Library e Google Books consultados juntos. Cada edição aparece separada — só fundimos quando ano <b>e</b> editora coincidem.</p></div>";
   else if(!vis.length)body='<div class="empty">'+ic("check")+"<h2>Todas já estão na estante</h2><p>Desligue “esconder as que já tenho” para ver de novo.</p></div>";
   else if(c.group){
     body=ordem.map(function(k){
@@ -1458,12 +1474,11 @@ function viewCatalogo(){
     body='<div class="cat">'+flat.map(function(x){return catCard(x.r,x.i,owned);}).join("")+"</div>";
   }
   var totalEd=c.res.length,obraN=Object.keys(c.res.reduce(function(a,r){a[workKey(r)]=1;return a;},{})).length;
-  return '<div class="head"><div><span class="eyeb">acervo</span><h1>Catálogo de livros</h1><p>Todas as edições de Open Library e Google Books, lado a lado. Só fundimos quando ano e editora são iguais.</p></div>'+
+  return '<div class="head"><div><span class="eyeb">acervo</span><h1>Catálogo de livros</h1><p>Todas as edições, lado a lado. Nenhuma configuração necessária: é só buscar.</p></div>'+
     '<div class="row"><span class="lab">Adicionar como</span><select class="inp" data-ch="addAs" style="max-width:160px">'+SK.map(function(k){return '<option value="'+k+'"'+(S.prefs.addAs===k?" selected":"")+">"+ST[k].n+"</option>";}).join("")+"</select></div></div>"+
     '<div class="card"><div class="row" style="margin-bottom:12px">'+
     '<div style="flex:1 1 260px"><input class="inp" id="cq" value="'+esc(c.q)+'" placeholder="Título, autor ou ISBN (ex.: 9788535914849)…"></div>'+
-    '<button class="btn p" data-a="search">'+ic("search")+'Buscar</button>'+
-    '<button class="btn g" data-a="gbTest" title="Testar a chave do Google Books">'+ic("key")+"Testar Google</button></div>"+
+    '<button class="btn p" data-a="search">'+ic("search")+"Buscar</button></div>"+
     '<div class="row" style="margin-bottom:6px">'+
     ["9788535914849","Machado de Assis","Clarice Lispector","Dostoiévski","neurociência","Paulo Freire","hábitos"].map(function(s){return '<button class="chip" data-a="sug" data-q="'+esc(s)+'">'+esc(s)+"</button>";}).join("")+"</div>"+
     (c.res.length?'<div class="row" style="margin-top:11px">'+
@@ -1472,7 +1487,7 @@ function viewCatalogo(){
         .map(function(o){return '<option value="'+o[0]+'"'+(c.sort===o[0]?" selected":"")+">"+o[1]+"</option>";}).join("")+"</select>"+
       '<button class="sw'+(c.group?" on":"")+'" data-a="catGroup"><i></i><span>Agrupar por obra</span></button>'+
       '<button class="sw'+(c.hideOwned?" on":"")+'" data-a="catHide"><i></i><span>Esconder as que já tenho</span></button></div>':"")+
-    (c.load?'<div class="strip" style="margin-top:10px">'+ic("cloud")+"<span>Consultando os dois acervos…</span><span class='pb'><i style='width:60%'></i></span></div>":fontesHTML())+
+    (c.load?'<div class="strip" style="margin-top:10px">'+ic("cloud")+"<span>Consultando os acervos…</span><span class='pb'><i style='width:60%'></i></span></div>":fontesHTML())+
     (c.erro?'<div class="note w" style="margin-top:11px">'+ic("warn")+"<div>"+esc(c.erro)+"</div></div>":"")+
     '<div style="margin-top:14px">'+body+"</div></div>"+
     '<div class="card" style="margin-top:16px"><div class="head"><div><span class="eyeb">integrações</span><h2>Trazer sua estante do Skoob</h2><p>O Skoob não expõe API pública. Exporte em CSV (ou cole uma lista) e importe aqui — os ISBNs vêm junto e as capas são buscadas sozinhas.</p></div></div>'+
@@ -1693,24 +1708,32 @@ function sessForm(id,bookId){
     foot:'<button class="btn g" data-a="closeModal">Cancelar</button><button class="btn p" data-a="saveSess" data-id="'+(s?s.id:"")+'">'+ic("save")+"Salvar sessão</button>",
     after:function(){function upd(){var m=Number(val("sMin")),f=Number(val("sFrom")),t=Number(val("sTo")),el=$("#sPace");if(el)el.value=m>0&&t>f?Math.round((t-f)/(m/60))+" p/h":"—";}
       ["sMin","sFrom","sTo"].forEach(function(i){var el=$("#"+i);if(el)el.addEventListener("input",upd);});upd();}});}
+function origemCfg(){
+  return '<div class="kv" style="margin-bottom:14px">'+
+    '<div><span>Supabase</span><b style="font:700 12px var(--sans)">'+(doApp("url")?"vem do app":(CFG.url?"deste navegador":"não configurado"))+"</b></div>"+
+    '<div><span>Google Books</span><b style="font:700 12px var(--sans)">'+(doApp("gbKey")?"vem do app":(CFG.gbKey?"deste navegador":"sem chave"))+"</b></div></div>";
+}
 function setupModal(){
-  modal({title:"Nuvem e acervos",sub:"Supabase guarda seus dados. A chave do Google libera o catálogo do Google Books.",wide:true,focus:false,
-    body:'<span class="lab">Supabase · seus dados</span>'+
+  var gbTravada=doApp("gbKey"),sbTravada=doApp("url")&&doApp("key");
+  modal({title:"Nuvem e acervos",sub:"Configuração do dono do app. Quem só usa não precisa mexer aqui.",wide:true,focus:false,
+    body:origemCfg()+
+      (gbTravada?'<div class="note o" style="margin-bottom:14px">'+ic("check")+"<div><b>A chave do Google já vem com o app.</b> Ninguém que entrar precisa configurar nada — a busca funciona direto.</div></div>":"")+
+      '<span class="lab">Supabase · dados de cada pessoa</span>'+
       '<p class="tiny mut" style="margin:7px 0 12px">Em <a href="https://supabase.com/dashboard" target="_blank" rel="noopener">supabase.com/dashboard</a> → New project. Depois <b>Project Settings → API</b>: copie <b>Project URL</b> e a chave <b>anon public</b>.</p>'+
-      '<div class="fg"><div class="field"><span class="lab">Project URL</span><input class="inp mono" id="cfgUrl" value="'+esc(CFG.url)+'" placeholder="https://xxxx.supabase.co"></div>'+
-      '<div class="field"><span class="lab">anon public key</span><input class="inp mono" id="cfgKey" value="'+esc(CFG.key)+'" placeholder="eyJhbGciOi…"></div>'+
-      '<div class="field full"><span class="lab">Domínio dos usuários</span><input class="inp mono" id="cfgDomain" value="'+esc(CFG.domain)+'"></div></div>'+
+      '<div class="fg"><div class="field"><span class="lab">Project URL'+(doApp("url")?" · do app":"")+'</span><input class="inp mono" id="cfgUrl" value="'+esc(CFG.url)+'" placeholder="https://xxxx.supabase.co"'+(doApp("url")?" readonly":"")+'></div>'+
+      '<div class="field"><span class="lab">anon public key'+(doApp("key")?" · do app":"")+'</span><input class="inp mono" id="cfgKey" value="'+esc(CFG.key)+'" placeholder="eyJhbGciOi…"'+(doApp("key")?" readonly":"")+'></div>'+
+      '<div class="field full"><span class="lab">Domínio dos usuários</span><input class="inp mono" id="cfgDomain" value="'+esc(CFG.domain)+'"'+(doApp("domain")?" readonly":"")+'></div></div>'+
       '<div class="sep"></div><span class="lab">Google Books · catálogo</span>'+
-      '<div class="note" style="margin:9px 0 12px">'+ic("info")+"<div>A documentação oficial exige um identificador em toda consulta de dados públicos — chave de API ou token OAuth. Sem chave, o Google recusa.</div></div>"+
+      '<div class="note" style="margin:9px 0 12px">'+ic("info")+"<div>A documentação oficial exige um identificador em toda consulta de dados públicos. A chave entra <b>uma vez</b>, no build, e vale para todos que acessarem.</div></div>"+
       '<p class="tiny mut" style="margin-bottom:10px">1. <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">console.cloud.google.com</a> → criar projeto.<br>'+
       '2. <b>APIs e serviços → Biblioteca</b> → <b>Books API</b> → <b>Ativar</b>.<br>'+
       '3. <b>Credenciais → Criar credenciais → Chave de API</b>.<br>'+
       '4. <b>Restringir chave</b> → Sites: <span class="mono">'+esc(location.origin||"seu-endereco")+'/*</span>; API: Books API.<br>'+
-      '5. Cole a chave abaixo.</p>'+
-      '<div class="field"><span class="lab">Chave do Google Books</span><input class="inp mono" id="cfgGb" value="'+esc(CFG.gbKey||"")+'" placeholder="AIza…"></div>'+
-      '<div class="row" style="margin-top:12px"><button class="btn p" data-a="cfgSave">'+ic("save")+'Salvar tudo</button>'+
+      '5. No GitHub: <b>Settings → Secrets and variables → Actions</b> → secret <span class="mono">GOOGLE_BOOKS_KEY</span> com a chave. O build embute sozinho.</p>'+
+      '<div class="field"><span class="lab">Chave do Google Books'+(gbTravada?" · do app":"")+'</span><input class="inp mono" id="cfgGb" value="'+esc(CFG.gbKey||"")+'" placeholder="AIza…"'+(gbTravada?" readonly":"")+'></div>'+
+      '<div class="row" style="margin-top:12px"><button class="btn p" data-a="cfgSave">'+ic("save")+'Salvar</button>'+
       '<button class="btn" data-a="gbTest">'+ic("key")+'Testar Google Books</button>'+
-      '<button class="btn g" data-a="cfgClear">Desconectar nuvem</button><span class="tiny mut" id="cfgMsg"></span></div>'+
+      (sbTravada?"":'<button class="btn g" data-a="cfgClear">Limpar o que digitei aqui</button>')+'<span class="tiny mut" id="cfgMsg"></span></div>'+
       '<div id="gbResult" style="margin-top:12px"></div>'+
       '<div class="sep"></div><span class="lab">Tabela base (SQL Editor → Run)</span>'+
       '<div class="code">'+esc(SQL_BASE)+'</div><button class="btn sm" style="margin-top:9px" data-a="copyBase">'+ic("copy")+"Copiar</button>"+
@@ -1729,18 +1752,19 @@ function accountModal(){
       '<div><span>Modo</span><b style="font-size:12px">'+(Sync.mode==="delta"?"só alterações":"pacote")+'</b></div><div><span>Pendentes</span><b>'+Sync.pending+"</b></div></div>"+
       '<div class="note o">'+ic("check")+"<div>Salva sozinho a cada alteração — livro, sessão, nota, capa ou meta.</div></div>"+
       (Sync.mode==="blob"?'<div class="note w" style="margin-top:12px">'+ic("warn")+"<div><b>Enviando o pacote inteiro.</b> Rode o SQL de alterações para enviar só o que mudou.</div></div>":"")+
-      '<div class="row" style="margin-top:13px"><button class="btn p" data-a="syncNow">'+ic("cloud")+'Forçar agora</button><button class="btn" data-a="syncPull">'+ic("down")+'Baixar</button><button class="btn" data-a="setup">'+ic("cog")+"Nuvem e acervos</button></div>"+
+      '<div class="row" style="margin-top:13px"><button class="btn p" data-a="syncNow">'+ic("cloud")+'Forçar agora</button><button class="btn" data-a="syncPull">'+ic("down")+'Baixar</button></div>'+
       '<span class="lab" style="display:block;margin-top:14px">Registro</span><div class="code" id="syncLog" style="margin-top:7px;max-height:170px">'+Sync.logHTML()+"</div>"
       :'<div class="note w">'+ic("warn")+"<div><b>Modo local.</b> Os dados vivem só neste navegador.</div></div>"+
       '<div class="row" style="margin-top:13px"><button class="btn p" data-a="setup">'+ic("cloud")+'Ativar nuvem</button><button class="btn" data-a="expJson">'+ic("down")+"Backup JSON</button></div>";
-    body+='<div class="sep"></div><span class="lab">Google Books</span><div class="row" style="margin-top:8px"><span class="chip">'+(CFG.gbKey?"chave configurada":"sem chave")+'</span><button class="btn sm" data-a="gbTest">'+ic("key")+'Testar</button><button class="btn sm g" data-a="setup">Configurar</button></div><div id="gbResult" style="margin-top:11px"></div>';
+    body+='<div class="sep"></div><span class="lab">Acervos</span>'+origemCfg()+
+      '<div class="row"><button class="btn sm" data-a="gbTest">'+ic("key")+'Testar Google Books</button><button class="btn sm g" data-a="setup">'+ic("cog")+"Configuração</button></div><div id=\"gbResult\" style=\"margin-top:11px\"></div>";
   }else if(UI.accTab==="app"){
     body+='<div class="checks" id="pwaChecks">'+PWA.html()+"</div>"+
       '<div class="row" style="margin-top:14px"><button class="btn p" data-a="pwaInstall">'+ic("phone")+'Instalar</button><button class="btn" data-a="pwaPersist">Proteger armazenamento</button></div>';
   }else if(UI.accTab==="share"){
     var url=location.href.split("#")[0];
     body+='<span class="lab">Link do app</span><div class="row" style="margin-top:8px"><input class="inp mono" id="shareUrl" value="'+esc(url)+'" style="flex:1 1 240px"><button class="btn" data-a="copyUrl">'+ic("copy")+"Copiar</button></div>"+
-      '<div class="note" style="margin-top:13px">'+ic("user")+"<div>Cada pessoa cria o próprio usuário e senha. As estantes são separadas no banco.</div></div>"+
+      '<div class="note" style="margin-top:13px">'+ic("user")+"<div>Cada pessoa cria o próprio usuário e senha e já sai buscando — sem chave para configurar. As estantes são separadas no banco.</div></div>"+
       '<div class="sep"></div><button class="btn p" data-a="shareFile">'+ic("down")+"Baixar cópia já configurada</button>";
   }else{
     body+='<div class="row" style="gap:13px;margin-bottom:15px"><div class="avatar" style="width:52px;height:52px;font-size:19px;border-radius:15px">'+esc((SESSION.name||"?").slice(0,2).toUpperCase())+"</div>"+
@@ -1891,7 +1915,7 @@ async function olSearch(q,isbnQ,edicoes){
 }
 async function gbSearch(q,isbnQ){
   var r=await httpJSON(gbURL(q,isbnQ));
-  if(!r.ok)return {nome:"Google Books",ok:false,n:0,itens:[],det:gbMotivo(r)+(r.status?" (HTTP "+r.status+")":""),acao:CFG.gbKey?"":"setup",acaoTxt:"Adicionar chave"};
+  if(!r.ok)return {nome:"Google Books",ok:false,n:0,itens:[],det:gbMotivo(r)+(r.status?" (HTTP "+r.status+")":""),acao:CFG.gbKey?"":"setup",acaoTxt:"Detalhes"};
   var itens=((r.data&&r.data.items)||[]).map(function(it){
     var v=it.volumeInfo||{},ids=v.industryIdentifiers||[],i13=ids.find(function(x){return x.type==="ISBN_13";});
     return {title:v.title||"Sem título",author:(v.authors||["Autor desconhecido"])[0],
@@ -1899,7 +1923,7 @@ async function gbSearch(q,isbnQ){
       genre:guess(v.categories),isbn:i13?i13.identifier:(ids[0]?ids[0].identifier:""),
       publisher:v.publisher||"",src:"Google Books",
       thumb:(v.imageLinks&&(v.imageLinks.thumbnail||v.imageLinks.smallThumbnail))||""};});
-  return {nome:"Google Books",ok:true,n:itens.length,itens:itens,det:CFG.gbKey?"com chave de API":"sem chave (o Google pode limitar)"};
+  return {nome:"Google Books",ok:true,n:itens.length,itens:itens,det:doApp("gbKey")?"chave do app":(CFG.gbKey?"chave deste navegador":"sem chave")};
 }
 function unir(listas){
   var mapa={},ordem=[];
@@ -1950,14 +1974,15 @@ async function search(q){
 async function gbTest(){
   var alvo=$("#gbResult");
   if(alvo)alvo.innerHTML='<div class="strip">'+ic("cloud")+"<span>Testando o Google Books…</span></div>";
-  var chave=val("cfgGb")||CFG.gbKey||"";
-  var anterior=CFG.gbKey;CFG.gbKey=chave;
+  var digitada=val("cfgGb").trim();
+  var anterior=CFG.gbKey;
+  if(digitada&&!doApp("gbKey"))CFG.gbKey=digitada;
   var r=await httpJSON(gbURL("dom casmurro",""));
   CFG.gbKey=anterior;
   var html;
   if(r.ok){
     var n=((r.data&&r.data.items)||[]).length;
-    html='<div class="note o">'+ic("check")+"<div><b>Funcionou.</b> HTTP 200, "+n+" resultado(s). "+(chave?"Chave aceita.":"Sem chave desta vez passou, mas o Google pode bloquear — recomenda-se chave.")+"</div></div>";
+    html='<div class="note o">'+ic("check")+"<div><b>Funcionou.</b> HTTP 200, "+n+" resultado(s). "+(CFG.gbKey?(doApp("gbKey")?"Usando a chave que vem com o app.":"Usando a chave deste navegador."):"Passou sem chave desta vez, mas o Google pode bloquear — o ideal é a chave no build.")+"</div></div>";
   }else{
     html='<div class="note w">'+ic("warn")+"<div><b>Falhou.</b> HTTP "+(r.status||0)+" · "+esc(gbMotivo(r))+"</div></div>";
   }
@@ -2037,7 +2062,7 @@ function render(){
   if(id){var el=document.getElementById(id);if(el){try{el.focus();if(pos!=null&&el.setSelectionRange)el.setSelectionRange(pos,pos);}catch(e){}}}
   if(UI.drawer&&book(UI.drawer))drawer();
   paint();
-  diag("ok · "+S.books.length+" livros · "+(S.books.length-pendingCovers())+" capas reais · "+(SESSION.mode==="cloud"?(Sync.mode==="delta"?"nuvem por alteração":"nuvem"):"local"));}
+  diag("ok · "+S.books.length+" livros · "+(S.books.length-pendingCovers())+" capas · Google "+(CFG.gbKey?(doApp("gbKey")?"do app":"local"):"sem chave")+" · "+(SESSION.mode==="cloud"?(Sync.mode==="delta"?"nuvem por alteração":"nuvem"):"local"));}
 function go(v){UI.v=v;try{history.replaceState(null,"","#"+v);}catch(e){}
   window.scrollTo({top:0,behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"});render();}
 function resizeNav(){var n=$("#nav");if(n)document.documentElement.style.setProperty("--nav",n.offsetHeight+"px");}
@@ -2055,21 +2080,25 @@ var A={
   copyBase:function(){navigator.clipboard.writeText(SQL_BASE).then(function(){toast("SQL copiado.","");},function(){toast("Copie manualmente do quadro.","w");});},
   copyDelta:function(){navigator.clipboard.writeText(SQL_DELTA).then(function(){toast("SQL copiado.","");},function(){toast("Copie manualmente do quadro.","w");});},
   cfgSave:async function(){
-    var url=val("cfgUrl").trim().replace(/\/$/,""),key=val("cfgKey").trim(),dom=val("cfgDomain").trim()||"lombada.app",gb=val("cfgGb").trim(),msg=$("#cfgMsg");
+    var msg=$("#cfgMsg");
+    var url=val("cfgUrl").trim().replace(/\/$/,""),key=val("cfgKey").trim(),dom=val("cfgDomain").trim()||"lombada.app",gb=val("cfgGb").trim();
     if(key&&/service_role/i.test(key)){if(msg)msg.textContent="Essa é a service_role. Use a anon public.";return;}
-    CFG={url:url,key:key,domain:dom,gbKey:gb};
-    try{localStorage.setItem("lombada.cfg",JSON.stringify(CFG));}catch(e){}
-    SB=null;auPaint();
-    if(!url||!key){if(msg)msg.textContent="Chave do Google salva. Sem Supabase, a conta segue local.";toast("Chave do Google Books salva.","");return;}
-    if(!/^https:\/\/.+/.test(url)){if(msg)msg.textContent="A URL precisa começar com https://";return;}
+    if(!doApp("url"))USER.url=url;
+    if(!doApp("key"))USER.key=key;
+    if(!doApp("domain"))USER.domain=dom;
+    if(!doApp("gbKey"))USER.gbKey=gb;
+    gravarUser();recomporCfg();SB=null;auPaint();
+    if(!CFG.url||!CFG.key){if(msg)msg.textContent="Salvo. Sem Supabase, a conta segue local.";toast("Configuração salva.","");return;}
+    if(!/^https:\/\/.+/.test(CFG.url)){if(msg)msg.textContent="A URL precisa começar com https://";return;}
     if(msg)msg.textContent="Testando Supabase…";
     try{await sbInit();var r=await SB.from("lombada_state").select("rev").limit(1);
       if(r.error&&!/permission|row-level|JWT/i.test(r.error.message))throw r.error;
       if(msg)msg.textContent="Conectado.";
       toast("Nuvem configurada.","",{label:"Criar conta",fn:function(){closeModal();leaveApp();UI.auTab="up";auPaint();}});
     }catch(e){if(msg)msg.textContent="Falha: "+e.message;toast("Não conectou: "+e.message,"e");}},
-  cfgClear:function(){CFG={url:"",key:"",domain:"lombada.app",gbKey:CFG.gbKey||""};try{localStorage.setItem("lombada.cfg",JSON.stringify(CFG));}catch(e){}
-    SB=null;Sync.stop();auPaint();closeModal();toast("Nuvem desconectada. O app segue local.","w");},
+  cfgClear:function(){
+    USER={};gravarUser();recomporCfg();SB=null;Sync.stop();auPaint();setupModal();
+    toast(doApp("url")?"O que você tinha digitado foi limpo. A configuração do app continua.":"Configuração local limpa.","w");},
   copyUrl:function(){navigator.clipboard.writeText(val("shareUrl")).then(function(){toast("Link copiado.","");},function(){toast("Copie manualmente.","w");});},
   shareFile:async function(){
     try{var res=await fetch(location.href);if(!res.ok)throw new Error("HTTP "+res.status);
