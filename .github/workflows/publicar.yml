@@ -7,19 +7,21 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   publicar:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy1.outputs.page_url || steps.deploy2.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -35,21 +37,32 @@ jobs:
           cp manifest.webmanifest sw.js _site/
           cp -r icons _site/
 
-      - name: Embutir a nuvem
+      - name: Embutir configuracao
         env:
           SB_URL: ${{ secrets.SUPABASE_URL }}
           SB_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GB_KEY: ${{ secrets.GOOGLE_BOOKS_KEY }}
         run: |
           node -e '
           const fs=require("fs");
-          const u=process.env.SB_URL||"", k=process.env.SB_KEY||"";
-          if(!u||!k){console.log("Sem secrets: site abre em modo local.");process.exit(0);}
-          fs.writeFileSync("_site/config.js","window.__LOMBADA_CFG__="+JSON.stringify({url:u,key:k,domain:"lombada.app"})+";");
+          const u=process.env.SB_URL||"", k=process.env.SB_KEY||"", g=process.env.GB_KEY||"";
+          if(!u&&!k&&!g){console.log("Sem secrets: site abre em modo local.");process.exit(0);}
+          fs.writeFileSync("_site/config.js","window.__LOMBADA_CFG__="+JSON.stringify({url:u,key:k,domain:"lombada.app",gbKey:g})+";");
           let h=fs.readFileSync("_site/index.html","utf8");
           h=h.replace("</head>","<script src=\"config.js\"></script>\n</head>");
           fs.writeFileSync("_site/index.html",h);
-          console.log("Nuvem embutida.");
+          console.log("Config embutida. Supabase:"+(u&&k?"sim":"nao")+" GoogleBooks:"+(g?"sim":"nao"));
           '
+
+      - name: Conferir o conteudo do site
+        run: |
+          test -s _site/index.html || { echo "::error::_site/index.html vazio ou ausente"; exit 1; }
+          test -s _site/manifest.webmanifest || { echo "::error::manifest ausente"; exit 1; }
+          test -s _site/sw.js || { echo "::error::sw.js ausente"; exit 1; }
+          echo "--- arquivos em _site ---"
+          find _site -type f -printf "%s\t%p\n" | sort -k2
+          echo "--- tamanho total ---"
+          du -sh _site
 
       - name: Checar sintaxe do app
         run: |
@@ -57,24 +70,20 @@ jobs:
           const fs=require("fs");
           const html=fs.readFileSync("_site/index.html","utf8");
           const re=/<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-          let m,n=0,maior="",total=0;
+          let m,n=0,total=0;
           while((m=re.exec(html))!==null){
-            const attrs=m[1]||"";
-            if(/\bsrc\s*=/i.test(attrs)) continue;
+            if(/\bsrc\s*=/i.test(m[1]||"")) continue;
             const code=m[2]||"";
             if(!code.trim()) continue;
             n++; total+=code.length;
-            if(code.length>maior.length) maior=code;
             fs.writeFileSync("/tmp/bloco-"+n+".js",code);
           }
           if(!n){
             console.error("Nenhum script inline encontrado no HTML.");
-            console.error("Primeiros 400 caracteres do arquivo:");
             console.error(html.slice(0,400));
             process.exit(1);
           }
-          fs.writeFileSync("/tmp/app.js",maior);
-          console.log(n+" bloco(s) inline, "+total+" caracteres no maior conjunto.");
+          console.log(n+" bloco(s) inline, "+total+" caracteres.");
           '
           for f in /tmp/bloco-*.js; do
             echo "checando $f"
@@ -93,7 +102,49 @@ jobs:
           BASE=http://localhost:5173 node testes/smoke.mjs
 
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with: { path: "_site" }
-      - id: deploy
+
+      - name: Empacotar o site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+          retention-days: 1
+
+      - name: Conferir o artefato na API
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 1 2 3 4 5 6 7 8; do
+            nomes=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].name' 2>/dev/null || true)
+            echo "tentativa $i — artefatos deste run:"
+            echo "${nomes:-（nenhum）}"
+            if echo "$nomes" | grep -qx "github-pages"; then
+              echo "artefato github-pages registrado."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::O artefato github-pages nao apareceu na API deste run. Reexecute o workflow."
+          exit 1
+
+      - name: Publicar (tentativa 1)
+        id: deploy1
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+
+      - name: Pausa antes de tentar de novo
+        if: steps.deploy1.outcome != 'success'
+        run: |
+          echo "Primeira tentativa falhou. Aguardando a API do Pages assentar."
+          sleep 45
+
+      - name: Publicar (tentativa 2)
+        id: deploy2
+        if: steps.deploy1.outcome != 'success'
+        uses: actions/deploy-pages@v4
+
+      - name: Resumo
+        if: always()
+        run: |
+          echo "tentativa 1: ${{ steps.deploy1.outcome }}"
+          echo "tentativa 2: ${{ steps.deploy2.outcome }}"
+          echo "endereco: ${{ steps.deploy1.outputs.page_url || steps.deploy2.outputs.page_url }}"
