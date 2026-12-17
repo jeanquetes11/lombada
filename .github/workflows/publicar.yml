@@ -1,99 +1,99 @@
-nome: Teste e público
+name: Testar e publicar
 
-em:
-  fluxo de trabalho_despacho:
-  empurrar:
-    ramos: [principal]
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
 
-permissões:
-  conteúdo: ler
-  páginas: escrivão
-  token de identificação: escrivão
+permissions:
+  contents: read
+  pages: write
+  id-token: write
 
-simultaneidade:
-  grupo: páginas
-  cancelamento em andamento: verdadeiro
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
-empregadores:
-  público:
-    continua correndo: ubuntu-mais recente
-    ambiente:
-      nome: páginas do github
-      url: ${{ etapas.implantar.saídas.page_url }}
-    etapas:
-      - usos: ações/checkout@v4
-      - usos: ações/setup-node@v4
-        com: { versão do nó: 20 }
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
 
-      - nome: Ícones Gerar
-        corretor: ferramentas/ícones do nó.mjs
+      - name: Gerar icones
+        run: node tools/icons.mjs
 
-      - nome: Montar o site
-        corretor: |
+      - name: Montar o site
+        run: |
           mkdir -p _site
           cp lombada.html _site/index.html
           cp manifest.webmanifest sw.js _site/
-          ícones cp -r _site/
+          cp -r icons _site/
 
-      - nome: Embutir um nuvem
-        ambiente:
-          SB_URL: ${{ segredos.SUPABASE_URL }}
-          SB_CHAVE: ${{ segredos.SUPABASE_ANON_KEY }}
-        corretor: |
-          não -e '
+      - name: Embutir a nuvem
+        env:
+          SB_URL: ${{ secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          node -e '
           const fs=require("fs");
           const u=process.env.SB_URL||"", k=process.env.SB_KEY||"";
-          se(!você||!k){console.log("Sem segmentos: site abre em modo local.");process.exit(0);}
-          fs.writeFileSync("_site/config.js","janela.__LOMBADA_CFG__="+JSON.stringify({url:u,key:k,domain:"lombada.app"})+";");
-          dêixe h=fs.readFileSync("_site/index.html","utf8");
+          if(!u||!k){console.log("Sem secrets: site abre em modo local.");process.exit(0);}
+          fs.writeFileSync("_site/config.js","window.__LOMBADA_CFG__="+JSON.stringify({url:u,key:k,domain:"lombada.app"})+";");
+          let h=fs.readFileSync("_site/index.html","utf8");
           h=h.replace("</head>","<script src=\"config.js\"></script>\n</head>");
           fs.writeFileSync("_site/index.html",h);
           console.log("Nuvem embutida.");
           '
 
-      - nome: Checar sintaxe do aplicativo
-        corretor: |
-          não -e '
+      - name: Checar sintaxe do app
+        run: |
+          node -e '
           const fs=require("fs");
           const html=fs.readFileSync("_site/index.html","utf8");
           const re=/<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-          dêixe m,n=0,maior="",total=0;
-          enquanto((m=re.exec(html))!==nulo){
+          let m,n=0,maior="",total=0;
+          while((m=re.exec(html))!==null){
             const attrs=m[1]||"";
-            se(/\bsrc\s*=/i.test(attrs)) contínuo;
-            const código=m[2]||"";
-            se(!código.trim()) continuar;
-            n++; total+=código.comprimento;
-            se(código.comprimento>maior.comprimento) maior=código;
-            fs.writeFileSync("/tmp/bloco-"+n+".js",código);
+            if(/\bsrc\s*=/i.test(attrs)) continue;
+            const code=m[2]||"";
+            if(!code.trim()) continue;
+            n++; total+=code.length;
+            if(code.length>maior.length) maior=code;
+            fs.writeFileSync("/tmp/bloco-"+n+".js",code);
           }
-          se(!n){
-            console.error("Nenhum script inline encontrado sem HTML.");
+          if(!n){
+            console.error("Nenhum script inline encontrado no HTML.");
             console.error("Primeiros 400 caracteres do arquivo:");
             console.error(html.slice(0,400));
-            processo.saída(1);
+            process.exit(1);
           }
           fs.writeFileSync("/tmp/app.js",maior);
           console.log(n+" bloco(s) inline, "+total+" caracteres no maior conjunto.");
           '
-          para f em/tmp/bloco-*.js; faça
-            eco "checando $f"
-            não --verifique "$f"
-          feto
+          for f in /tmp/bloco-*.js; do
+            echo "checando $f"
+            node --check "$f"
+          done
 
-      - nome: Instalar navegador de teste
-        corretor: |
-          npm i -D dramaturgo
-          npx dramaturgo instalar --com-deps cromo
+      - name: Instalar navegador de teste
+        run: |
+          npm i -D playwright
+          npx playwright install --with-deps chromium
 
-      - nome: Abrir o aplicativo e clicar
-        corretor: |
-          python3 -m http.server 5173 --diretório _site &
+      - name: Abrir o app e clicar
+        run: |
+          python3 -m http.server 5173 --directory _site &
           curl --retry 15 --retry-connrefused --retry-delay 1 -s http://localhost:5173 > /dev/null
-          BASE=http://localhost:5173 nós testículos/fumaça.mjs
+          BASE=http://localhost:5173 node testes/smoke.mjs
 
-      - usos: ações/configure-pages@v5
-      - usos: ações/upload-pages-artifact@v3
-        com: { caminho: "_site" }
-      - id: implantar
-        usos: ações/deploy-pages@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: "_site" }
+      - id: deploy
+        uses: actions/deploy-pages@v4
