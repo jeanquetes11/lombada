@@ -1,23 +1,15 @@
 // testes/smoke.mjs
 // ---------------------------------------------------------------------------
-// O QUE A EXECUÇÃO ANTERIOR MOSTROU
-//   12 de 14 verificações passaram. Duas falharam, e a segunda é consequência
-//   da primeira: o livro novo nunca foi criado. O diagnóstico provou isso —
-//   "modalAberto: true" e "livros: 15" depois de clicar em salvar, ou seja, o
-//   formulário continuou aberto e a estante não cresceu.
+// CAUSA DA FALHA ANTERIOR
+//   O teste clicava em "#bCfg" (engrenagem do topo) para desligar a busca de
+//   capas. Esse botão saiu da barra na versão nova — Ajustes agora mora dentro
+//   de Conta. O clique esperou 12s por um elemento que não existe e a etapa
+//   caiu, mesmo com o convidado já logado (o diagnóstico mostrou o painel
+//   carregado). Todas as outras 13 verificações passaram.
 //
-//   O motivo exato ainda não está no log: ou os valores não ficaram nos campos,
-//   ou o app recusou o salvamento e mostrou um aviso. Esta versão diferencia os
-//   dois casos: confere o valor de cada campo depois de preencher, limpa os
-//   avisos flutuantes antes de clicar (eles ficam na mesma faixa da tela que o
-//   rodapé do formulário) e, se o formulário não fechar, imprime os valores dos
-//   campos e o texto do aviso. Assim a próxima execução diz a causa, sem chute.
-//
-//   Também tornei o teste de persistência independente: ele usa uma anotação
-//   (caminho que já passou) em vez de depender do livro que falhou.
-//
-//   As buscas de capa são bloqueadas de propósito: deixam o teste determinístico
-//   e sem redesenho de tela em segundo plano, como se não houvesse internet.
+//   Correção: abrir Ajustes pelos dois caminhos possíveis (engrenagem, se
+//   existir; senão Conta → Ajustes). E silenciar as capas virou etapa opcional:
+//   se a interface mudar de novo, o teste avisa mas não derruba a publicação.
 // ---------------------------------------------------------------------------
 
 const BASE = process.env.BASE || "http://localhost:5173";
@@ -32,7 +24,7 @@ page.setDefaultTimeout(12000);
 page.on("console", (m) => { if (m.type() === "error") erros.push(m.text()); });
 page.on("pageerror", (e) => erros.push("pageerror: " + e.message));
 
-// Sem rede externa: capas caem na reserva desenhada, nada redesenha em segundo plano.
+// Sem rede externa: capas caem na reserva desenhada e nada redesenha em segundo plano.
 await page.route(/covers\.openlibrary\.org|openlibrary\.org\/search|googleapis\.com\/books|cdn\.jsdelivr\.net/, (r) => r.abort());
 
 let falhou = false;
@@ -55,6 +47,7 @@ async function diagnostico() {
           titulo: val("fTitle"), autor: val("fAuthor"), paginas: val("fPages"),
           status: val("fStatus"), paginaAtual: val("fCur"),
         },
+        botoesNoTopo: [...document.querySelectorAll("#nav [id]")].map((e) => e.id),
         textoVisivel: (v?.innerText || "").replace(/\s+/g, " ").slice(0, 300),
       };
     });
@@ -71,18 +64,27 @@ async function etapa(nome, fn) {
     console.log("  motivo: " + String(e.message).split("\n")[0]);
     await diagnostico();
     await page.keyboard.press("Escape").catch(() => {});
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(250);
   }
 }
 
 const irPara = async (v) => { await page.locator(`.tab[data-v="${v}"]`).click(); await page.waitForTimeout(300); };
 const semAvisos = () => page.evaluate(() => { const t = document.getElementById("toasts"); if (t) t.innerHTML = ""; });
+const tem = async (sel) => (await page.locator(sel).count()) > 0;
 const fecharModal = async () => {
-  if (await page.locator("#modal.on").count()) {
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(250);
-  }
+  if (await tem("#modal.on")) { await page.keyboard.press("Escape"); await page.waitForTimeout(250); }
 };
+
+// Abre Ajustes pelo caminho que existir nesta versão da interface.
+async function abrirAjustes() {
+  if (await tem("#bCfg")) { await page.locator("#bCfg").click(); return true; }
+  if (await tem("#bUser")) {
+    await page.locator("#bUser").click();
+    await page.waitForTimeout(300);
+    if (await tem('[data-a="cfg"]')) { await page.locator('[data-a="cfg"]').first().click(); return true; }
+  }
+  return false;
+}
 
 await page.goto(BASE, { waitUntil: "domcontentloaded" });
 
@@ -90,17 +92,30 @@ await etapa("tela de entrada aparece", async () => {
   await page.waitForSelector("#auth", { state: "visible" });
 });
 
-await etapa("entrar como convidado e silenciar busca de capas", async () => {
+await etapa("entrar como convidado", async () => {
   await page.getByRole("button", { name: /Explorar sem conta/i }).click();
   await page.waitForSelector("#view .hero", { state: "visible" });
-  await page.locator("#bCfg").click();
-  await page.waitForSelector('[data-a="tgAuto"]', { state: "visible" });
-  const ligado = await page.locator('[data-a="tgAuto"]').evaluate((e) => e.classList.contains("on"));
-  if (ligado) await page.locator('[data-a="tgAuto"]').click();
-  await fecharModal();
-  await semAvisos();
-  await page.waitForTimeout(2500); // deixa a fila de capas esvaziar
+  await page.waitForSelector("#nav", { state: "visible" });
 });
+
+// Opcional: só reduz ruído de fundo. Se a interface mudar, avisa e segue.
+try {
+  const abriu = await abrirAjustes();
+  if (abriu) {
+    await page.waitForSelector('[data-a="tgAuto"]', { state: "visible", timeout: 5000 });
+    const ligado = await page.locator('[data-a="tgAuto"]').evaluate((e) => e.classList.contains("on"));
+    if (ligado) await page.locator('[data-a="tgAuto"]').click();
+    await fecharModal();
+    console.log("OK - busca automatica de capas silenciada para o teste");
+  } else {
+    console.log("AVISO - nao achei o caminho de Ajustes; seguindo com a busca ligada");
+  }
+} catch (e) {
+  console.log("AVISO - nao deu para silenciar as capas (" + String(e.message).split("\n")[0] + "); seguindo");
+  await page.keyboard.press("Escape").catch(() => {});
+}
+await semAvisos();
+await page.waitForTimeout(2500);
 
 await etapa("estante mostra livros", async () => {
   await irPara("estante");
@@ -126,14 +141,14 @@ await etapa("criar livro de ponta a ponta", async () => {
   await page.locator("#fPages").fill("120");
   if ((await page.locator("#fPages").inputValue()) !== "120") throw new Error("valor nao ficou no campo paginas");
 
-  await semAvisos(); // avisos flutuantes cobrem a faixa do rodape do formulario
+  await semAvisos();
   const antes = await page.locator(".bk").count();
   const botao = page.locator('[data-a="saveBook"]');
   await botao.scrollIntoViewIfNeeded();
   await botao.click();
   await page.waitForTimeout(900);
 
-  if (await page.locator("#modal.on").count()) {
+  if (await tem("#modal.on")) {
     const estado = await page.evaluate(() => ({
       titulo: document.getElementById("fTitle")?.value,
       autor: document.getElementById("fAuthor")?.value,
@@ -204,7 +219,7 @@ await etapa("criar anotacao", async () => {
   await semAvisos();
   await page.locator('[data-a="saveNote"]').click();
   await page.waitForTimeout(700);
-  if (await page.locator("#modal.on").count()) throw new Error("formulario de anotacao nao fechou");
+  if (await tem("#modal.on")) throw new Error("formulario de anotacao nao fechou");
   await page.waitForSelector(".nt", { state: "visible" });
   if (!(await page.locator("#view").innerText()).includes(NOTA)) throw new Error("anotacao nao apareceu na lista");
 });
