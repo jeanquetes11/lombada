@@ -1064,7 +1064,7 @@ function modal(o){var m=$("#modal");
     '</div><button class="ib" data-a="closeModal">'+ic("x")+'</button></div><div class="mb">'+o.body+"</div>"+(o.foot?'<div class="mf">'+o.foot+"</div>":"")+"</div>";
   m.classList.add("on");$("#scrim").classList.add("on");document.body.classList.add("lock");
   if(o.after)o.after();
-  var f=m.querySelector("input:not([readonly]),textarea,select");if(f&&o.focus!==false)setTimeout(function(){try{f.focus();}catch(e){}},30);}
+  var f=m.querySelector("input:not([readonly]),textarea,select");if(f&&o.focus!==false)setTimeout(function(){try{if(!m.contains(document.activeElement))f.focus();}catch(e){}},30);}
 function closeModal(){$("#modal").classList.remove("on");$("#modal").innerHTML="";unlock();}
 function unlock(){if(!$("#drawer").classList.contains("on")&&!$("#modal").classList.contains("on")){$("#scrim").classList.remove("on");document.body.classList.remove("lock");}}
 function openBook(id){if(!book(id))return;UI.drawer=id;UI.dtab="geral";drawer();
