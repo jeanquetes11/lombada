@@ -1,10 +1,8 @@
 // testes/smoke.mjs
 // ---------------------------------------------------------------------------
-// CORREÇÃO: o formulário tem foco automático com 30ms de atraso. O teste preenchia
-// o autor antes desse timer disparar, o foco era roubado de volta para o título e
-// o texto do autor entrava concatenado no título. O app foi corrigido para só
-// focar se ninguém já estiver num campo; aqui o teste espera o foco assentar e
-// confere cada campo antes de salvar.
+// ATUALIZADO para a nova navegação: "Adicionar livro" leva ao catálogo; o
+// cadastro manual fica num botão dentro do catálogo; audiolivro tem formulário
+// próprio com campos separados. Também cobre o envio de foto de capa e lombada.
 // ---------------------------------------------------------------------------
 
 const BASE = process.env.BASE || "http://localhost:5173";
@@ -27,6 +25,12 @@ const AUTOR = "Autora de Teste";
 const AUDIO = "Audio de Teste CI";
 const NOTA = "Anotacao de persistencia CI";
 
+// PNG 1x1 válido, para testar o envio de imagem sem arquivo externo.
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
 async function diagnostico() {
   try {
     const info = await page.evaluate(() => {
@@ -40,7 +44,7 @@ async function diagnostico() {
         capas: document.querySelectorAll(".bk").length,
         notas: document.querySelectorAll(".nt").length,
         avisos: (document.getElementById("toasts")?.innerText || "").replace(/\s+/g, " ").trim(),
-        campos: { titulo: val("fTitle"), autor: val("fAuthor"), paginas: val("fPages"), horas: val("fHoras") },
+        campos: { titulo: val("fTitle"), autor: val("fAuthor"), aTitulo: val("aTitle"), aAutor: val("aAuthor"), horas: val("aHoras") },
         textoVisivel: (v?.innerText || "").replace(/\s+/g, " ").slice(0, 240),
       };
     });
@@ -67,21 +71,27 @@ const tem = async (sel) => (await page.locator(sel).count()) > 0;
 const fecharModal = async () => { if (await tem("#modal.on")) { await page.keyboard.press("Escape"); await page.waitForTimeout(250); } };
 const modo = async (m) => { await page.locator(`[data-a="mode"][data-k="${m}"]`).first().click(); await page.waitForTimeout(350); };
 
-// Abre o formulário e espera o foco automático assentar antes de digitar.
-async function abrirForm() {
-  await fecharModal();
-  await page.locator("#bNew").click();
-  await page.waitForSelector("#fTitle", { state: "visible" });
-  await page.waitForTimeout(200);
-}
-
-// Preenche e confirma que o valor ficou no campo certo.
 async function preencher(sel, valor, nome) {
   await page.locator(sel).click();
   await page.locator(sel).fill(valor);
   await page.waitForTimeout(60);
   const got = await page.locator(sel).inputValue();
   if (got !== valor) throw new Error(nome + " recebeu " + JSON.stringify(got) + " em vez de " + JSON.stringify(valor));
+}
+
+async function abrirManual() {
+  await fecharModal();
+  await irPara("catalogo");
+  await page.locator('[data-a="manualBook"]').first().click();
+  await page.waitForSelector("#fTitle", { state: "visible" });
+  await page.waitForTimeout(200);
+}
+
+async function abrirAudio() {
+  await fecharModal();
+  await page.locator('[data-a="audioForm"]').first().click();
+  await page.waitForSelector("#aTitle", { state: "visible" });
+  await page.waitForTimeout(200);
 }
 
 async function abrirAjustes() {
@@ -127,27 +137,43 @@ await etapa("estante abre em lombadas por padrao", async () => {
   if (ativo !== "true") throw new Error("lombadas nao esta como modo ativo");
 });
 
-await etapa("trocar para capas", async () => {
-  await modo("capas");
-  await page.waitForSelector(".bk", { state: "visible" });
-  if ((await page.locator(".bk").count()) === 0) throw new Error("capas nao renderizaram");
+await etapa("botoes de adicionar tem o mesmo tamanho", async () => {
+  const livro = page.locator('#view [data-a="go"][data-v="catalogo"]').first();
+  const audio = page.locator('#view [data-a="audioForm"]').first();
+  const a = await livro.boundingBox(), b = await audio.boundingBox();
+  if (!a || !b) throw new Error("nao achei os dois botoes na estante");
+  if (Math.abs(a.height - b.height) > 2) throw new Error("alturas diferentes: " + a.height + " vs " + b.height);
 });
 
-await etapa("botao Novo abre o formulario", async () => {
-  await abrirForm();
+await etapa("Adicionar livro leva ao catalogo, nao ao formulario", async () => {
+  await page.locator("#bNew").click();
+  await page.waitForSelector("#cq", { state: "visible" });
+  if (await tem("#fTitle")) throw new Error("abriu formulario em vez do catalogo");
+  if (!(await tem('[data-a="manualBook"]'))) throw new Error("catalogo sem botao Fora do catalogo");
+});
+
+await etapa("Fora do catalogo abre o formulario de livro", async () => {
+  await abrirManual();
+  if (await tem("#aTitle")) throw new Error("formulario de audio apareceu no lugar do de livro");
+  if (await tem('[data-a="bfFmt"]')) throw new Error("a chave livro/audio ainda esta no formulario");
   await fecharModal();
 });
 
-await etapa("criar livro de ponta a ponta", async () => {
-  await abrirForm();
+await etapa("criar livro com foto de capa e lombada", async () => {
+  await abrirManual();
   await preencher("#fTitle", LIVRO, "titulo");
   await preencher("#fAuthor", AUTOR, "autor");
   await preencher("#fPages", "120", "paginas");
+  await page.locator('[data-a="upPick"][data-k="cover"]').click();
+  await page.setInputFiles("#fImg", { name: "capa.png", mimeType: "image/png", buffer: PNG });
+  await page.waitForTimeout(700);
+  await page.locator('[data-a="upPick"][data-k="spine"]').click();
+  await page.setInputFiles("#fImg", { name: "lombada.png", mimeType: "image/png", buffer: PNG });
+  await page.waitForTimeout(700);
+  const previews = await page.locator("#uplBox .pv img").count();
+  if (previews !== 2) throw new Error("esperadas 2 pre-visualizacoes, vieram " + previews);
   await semAvisos();
-  const antes = await page.locator(".bk").count();
-  const botao = page.locator('[data-a="saveBook"]');
-  await botao.scrollIntoViewIfNeeded();
-  await botao.click();
+  await page.locator('[data-a="saveBook"]').click();
   await page.waitForTimeout(900);
   if (await tem("#modal.on")) {
     const est = await page.evaluate(() => ({
@@ -155,43 +181,56 @@ await etapa("criar livro de ponta a ponta", async () => {
       autor: document.getElementById("fAuthor")?.value,
       aviso: (document.getElementById("toasts")?.innerText || "").replace(/\s+/g, " ").trim(),
     }));
-    throw new Error("formulario nao fechou. titulo=" + JSON.stringify(est.titulo) +
-      " autor=" + JSON.stringify(est.autor) + " aviso=" + JSON.stringify(est.aviso));
+    throw new Error("formulario nao fechou. " + JSON.stringify(est));
   }
   await irPara("estante"); await modo("capas");
-  const depois = await page.locator(".bk").count();
-  if (depois !== antes + 1) throw new Error("estante tinha " + antes + " e ficou com " + depois);
   await page.locator("#q").fill(LIVRO);
   await page.waitForTimeout(450);
   if ((await page.locator(".bk").count()) !== 1) throw new Error("busca pelo livro novo nao retornou 1");
+  const src = await page.locator(".bk .cov img").first().getAttribute("src");
+  if (!/^data:image/.test(src || "")) throw new Error("a capa enviada nao foi usada no card");
   await page.locator("#q").fill("");
-  await page.waitForTimeout(350);
+  await modo("lombadas");
+  const comFoto = await page.locator(".sp .ph").count();
+  if (comFoto === 0) throw new Error("nenhuma lombada usando imagem");
+  await modo("capas");
 });
 
-await etapa("criar audiolivro com duracao e plataforma", async () => {
-  await fecharModal();
-  await page.locator('[data-a="audioQuick"]').first().click();
-  await page.waitForSelector("#audBox", { state: "visible" });
-  await page.waitForTimeout(200);
-  await page.locator("#audBox").fill(AUDIO + " - Narrador Teste - 9h42 - Skeelo");
-  await page.locator('[data-a="audParse"]').click();
-  await page.waitForSelector('[data-a="audGo"]', { state: "visible" });
-  const dur = await page.locator('[data-in^="audD:"]').first().inputValue();
-  if (!/9h42/.test(dur)) throw new Error("duracao nao foi interpretada: " + dur);
+await etapa("criar audiolivro pelos campos separados", async () => {
+  await abrirAudio();
+  await preencher("#aTitle", AUDIO, "audiolivro");
+  await preencher("#aAuthor", "Narrador de Teste", "autor");
+  await preencher("#aHoras", "9", "horas");
+  await preencher("#aMins", "42", "minutos");
+  await page.locator("#aPlat").selectOption("Skeelo");
   await semAvisos();
-  await page.locator('[data-a="audGo"]').click();
-  await page.waitForTimeout(800);
-  if (await tem("#modal.on")) throw new Error("revisao de audio nao fechou");
+  await page.locator('[data-a="saveAudio"]').click();
+  await page.waitForTimeout(900);
+  if (await tem("#modal.on")) throw new Error("formulario de audio nao fechou");
   await irPara("estante");
   await page.locator('[data-a="fFmt"][data-k="audio"]').click();
   await page.waitForTimeout(350);
   await page.locator("#q").fill(AUDIO);
   await page.waitForTimeout(450);
-  const n = await page.locator(".bk").count();
-  if (n !== 1) throw new Error("audiolivro nao apareceu no filtro de audio (achados: " + n + ")");
+  if ((await page.locator(".bk").count()) !== 1) throw new Error("audiolivro nao apareceu no filtro de audio");
+  const pé = await page.locator(".bk .ft").first().innerText();
+  if (!/9h42/.test(pé)) throw new Error("duracao total nao apareceu no card: " + pé);
   await page.locator("#q").fill("");
   await page.locator('[data-a="fFmt"][data-k="todos"]').click();
   await page.waitForTimeout(350);
+});
+
+await etapa("audiolivro sem tempo total e recusado", async () => {
+  await abrirAudio();
+  await preencher("#aTitle", "Sem Duracao CI", "audiolivro");
+  await preencher("#aAuthor", "Alguem", "autor");
+  await semAvisos();
+  await page.locator('[data-a="saveAudio"]').click();
+  await page.waitForTimeout(500);
+  if (!(await tem("#modal.on"))) throw new Error("salvou audiolivro sem tempo total");
+  const aviso = await page.evaluate(() => (document.getElementById("toasts")?.innerText || ""));
+  if (!/tempo total/i.test(aviso)) throw new Error("aviso inesperado: " + aviso);
+  await fecharModal();
 });
 
 await etapa("busca filtra ao vivo e limpa", async () => {
@@ -277,15 +316,20 @@ await etapa("alternar tema", async () => {
   await page.waitForTimeout(200);
 });
 
-await etapa("dados sobrevivem a recarregar", async () => {
+await etapa("dados e fotos sobrevivem a recarregar", async () => {
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector("#nav", { state: "visible" });
   await irPara("notas");
   await page.locator("#nq").fill(NOTA);
   await page.waitForTimeout(500);
-  const n = await page.locator(".nt").count();
-  if (n !== 1) throw new Error("anotacao sumiu apos recarregar (achadas: " + n + ")");
+  if ((await page.locator(".nt").count()) !== 1) throw new Error("anotacao sumiu apos recarregar");
   await page.locator("#nq").fill("");
+  await irPara("estante"); await modo("capas");
+  await page.locator("#q").fill(LIVRO);
+  await page.waitForTimeout(450);
+  const src = await page.locator(".bk .cov img").first().getAttribute("src");
+  if (!/^data:image/.test(src || "")) throw new Error("foto da capa nao sobreviveu ao recarregar");
+  await page.locator("#q").fill("");
   await page.waitForTimeout(300);
 });
 
