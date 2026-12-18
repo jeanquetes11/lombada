@@ -1,9 +1,10 @@
 // testes/smoke.mjs
 // ---------------------------------------------------------------------------
-// ATUALIZAÇÃO: a estante agora abre em LOMBADAS por padrão, então ".bk" (card de
-// capa) não existe de início. O teste passou a conferir as lombadas primeiro e
-// depois trocar para capas, onde os demais passos rodam. Também ganhou uma etapa
-// de audiolivro, para cobrir o formato novo.
+// CORREÇÃO: o formulário tem foco automático com 30ms de atraso. O teste preenchia
+// o autor antes desse timer disparar, o foco era roubado de volta para o título e
+// o texto do autor entrava concatenado no título. O app foi corrigido para só
+// focar se ninguém já estiver num campo; aqui o teste espera o foco assentar e
+// confere cada campo antes de salvar.
 // ---------------------------------------------------------------------------
 
 const BASE = process.env.BASE || "http://localhost:5173";
@@ -22,6 +23,7 @@ await page.route(/covers\.openlibrary\.org|openlibrary\.org\/search|googleapis\.
 
 let falhou = false;
 const LIVRO = "Livro de Teste CI";
+const AUTOR = "Autora de Teste";
 const AUDIO = "Audio de Teste CI";
 const NOTA = "Anotacao de persistencia CI";
 
@@ -32,14 +34,14 @@ async function diagnostico() {
       const val = (id) => { const e = document.getElementById(id); return e ? e.value : "(ausente)"; };
       return {
         tela: location.hash || "(sem hash)",
-        loginVisivel: !document.getElementById("auth")?.classList.contains("off"),
+        campoFocado: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : "(nenhum)",
         modalAberto: document.getElementById("modal")?.classList.contains("on") || false,
         lombadas: document.querySelectorAll(".sp").length,
         capas: document.querySelectorAll(".bk").length,
         notas: document.querySelectorAll(".nt").length,
         avisos: (document.getElementById("toasts")?.innerText || "").replace(/\s+/g, " ").trim(),
         campos: { titulo: val("fTitle"), autor: val("fAuthor"), paginas: val("fPages"), horas: val("fHoras") },
-        textoVisivel: (v?.innerText || "").replace(/\s+/g, " ").slice(0, 300),
+        textoVisivel: (v?.innerText || "").replace(/\s+/g, " ").slice(0, 240),
       };
     });
     console.log("  --- diagnostico ---");
@@ -64,6 +66,23 @@ const semAvisos = () => page.evaluate(() => { const t = document.getElementById(
 const tem = async (sel) => (await page.locator(sel).count()) > 0;
 const fecharModal = async () => { if (await tem("#modal.on")) { await page.keyboard.press("Escape"); await page.waitForTimeout(250); } };
 const modo = async (m) => { await page.locator(`[data-a="mode"][data-k="${m}"]`).first().click(); await page.waitForTimeout(350); };
+
+// Abre o formulário e espera o foco automático assentar antes de digitar.
+async function abrirForm() {
+  await fecharModal();
+  await page.locator("#bNew").click();
+  await page.waitForSelector("#fTitle", { state: "visible" });
+  await page.waitForTimeout(200);
+}
+
+// Preenche e confirma que o valor ficou no campo certo.
+async function preencher(sel, valor, nome) {
+  await page.locator(sel).click();
+  await page.locator(sel).fill(valor);
+  await page.waitForTimeout(60);
+  const got = await page.locator(sel).inputValue();
+  if (got !== valor) throw new Error(nome + " recebeu " + JSON.stringify(got) + " em vez de " + JSON.stringify(valor));
+}
 
 async function abrirAjustes() {
   if (await tem("#bCfg")) { await page.locator("#bCfg").click(); return true; }
@@ -103,32 +122,27 @@ await page.waitForTimeout(2500);
 await etapa("estante abre em lombadas por padrao", async () => {
   await irPara("estante");
   await page.waitForSelector(".sp", { state: "visible" });
-  const n = await page.locator(".sp").count();
-  if (n === 0) throw new Error("nenhuma lombada renderizada");
+  if ((await page.locator(".sp").count()) === 0) throw new Error("nenhuma lombada renderizada");
   const ativo = await page.locator('[data-a="mode"][data-k="lombadas"]').first().getAttribute("aria-pressed");
   if (ativo !== "true") throw new Error("lombadas nao esta como modo ativo");
 });
 
-await etapa("trocar para capas e voltar", async () => {
+await etapa("trocar para capas", async () => {
   await modo("capas");
   await page.waitForSelector(".bk", { state: "visible" });
   if ((await page.locator(".bk").count()) === 0) throw new Error("capas nao renderizaram");
 });
 
 await etapa("botao Novo abre o formulario", async () => {
-  await page.locator("#bNew").click();
-  await page.waitForSelector("#fTitle", { state: "visible" });
+  await abrirForm();
   await fecharModal();
 });
 
 await etapa("criar livro de ponta a ponta", async () => {
-  await fecharModal();
-  await page.locator("#bNew").click();
-  await page.waitForSelector("#fTitle", { state: "visible" });
-  await page.locator("#fTitle").fill(LIVRO);
-  if ((await page.locator("#fTitle").inputValue()) !== LIVRO) throw new Error("valor nao ficou no titulo");
-  await page.locator("#fAuthor").fill("Autora de Teste");
-  await page.locator("#fPages").fill("120");
+  await abrirForm();
+  await preencher("#fTitle", LIVRO, "titulo");
+  await preencher("#fAuthor", AUTOR, "autor");
+  await preencher("#fPages", "120", "paginas");
   await semAvisos();
   const antes = await page.locator(".bk").count();
   const botao = page.locator('[data-a="saveBook"]');
@@ -138,9 +152,11 @@ await etapa("criar livro de ponta a ponta", async () => {
   if (await tem("#modal.on")) {
     const est = await page.evaluate(() => ({
       titulo: document.getElementById("fTitle")?.value,
+      autor: document.getElementById("fAuthor")?.value,
       aviso: (document.getElementById("toasts")?.innerText || "").replace(/\s+/g, " ").trim(),
     }));
-    throw new Error("formulario nao fechou. titulo=" + JSON.stringify(est.titulo) + " aviso=" + JSON.stringify(est.aviso));
+    throw new Error("formulario nao fechou. titulo=" + JSON.stringify(est.titulo) +
+      " autor=" + JSON.stringify(est.autor) + " aviso=" + JSON.stringify(est.aviso));
   }
   await irPara("estante"); await modo("capas");
   const depois = await page.locator(".bk").count();
@@ -156,6 +172,7 @@ await etapa("criar audiolivro com duracao e plataforma", async () => {
   await fecharModal();
   await page.locator('[data-a="audioQuick"]').first().click();
   await page.waitForSelector("#audBox", { state: "visible" });
+  await page.waitForTimeout(200);
   await page.locator("#audBox").fill(AUDIO + " - Narrador Teste - 9h42 - Skeelo");
   await page.locator('[data-a="audParse"]').click();
   await page.waitForSelector('[data-a="audGo"]', { state: "visible" });
@@ -222,7 +239,8 @@ await etapa("criar anotacao", async () => {
   await irPara("notas");
   await page.locator('[data-a="newNote"]').first().click();
   await page.waitForSelector("#nText", { state: "visible" });
-  await page.locator("#nText").fill(NOTA);
+  await page.waitForTimeout(200);
+  await preencher("#nText", NOTA, "anotacao");
   await semAvisos();
   await page.locator('[data-a="saveNote"]').click();
   await page.waitForTimeout(700);
